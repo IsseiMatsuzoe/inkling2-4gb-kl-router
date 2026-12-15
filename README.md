@@ -1,41 +1,45 @@
-# Inkling 2 Mini 4GB VRAM Optimization — KL-Distilled Cache-Aware MoE Router Concentration
+# Inkling 2 Mini 4GB VRAM Optimization — KL-Distilled Router Concentration
 
-[![License: Apache 2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
-[![Base Model](https://img.shields.io/badge/Base-Inkling--2--Mini%20(26.4B%20Looped%20MoE)-purple)](https://huggingface.co/thinkingmachines/Inkling-2-Mini)
-[![Hardware](https://img.shields.io/badge/Tested%20on-RTX%20500%20Ada%204GB%20%2B%20Intel%20NPU-green)](#hardware--runtime)
-[![GGUF Overhead](https://img.shields.io/badge/GGUF%20Size%20Delta-%2B0.0%20MB%20(25.46%20MB%20Patch)-orange)](#universal-25-mb-surgical-delta-patch)
+<p align="center">
+  <strong><a href="#english">English</a></strong> &nbsp;|&nbsp; <strong><a href="#日本語">日本語</a></strong>
+</p>
 
-**Making a 26.4B Looped MoE run up to +25.4% faster (lossless) / 28.4 tok/s (turbo) at 64K context on a commercial 4GB VRAM laptop — by modifying only 0.027% of weights (24 MoE routers) via Pure KL Self-Distillation.**
-
-> **TL;DR (English):** On a commercial Windows laptop (**4GB VRAM** RTX 500 Ada + **single-channel 32GB RAM** + **Intel Core Ultra 7 NPU**), `4gbVramStrata` fits ~382–389 of 3,072 MoE experts in VRAM alongside a 64K FP8 hybrid KV cache. Unmodified `Inkling 2 Mini` scatters activations across 3,070/3,072 experts (`Top-400` coverage = `54.1%`), causing single-channel CPU expert misses to dominate 55–67% of decode latency.
->
-> By self-distilling **only the 24 MoE router matrices (`7.07M` F32 params)** with **Pure Forward KL (`KL(p_frozen_base || p_student)`) + Hot-408 Cache Concentration Loss**, we raise real-PC `Top-400` coverage from **`54.1%` → `78.8%` (+24.7 pt)**, boost 39.3K long-context decode by **+25.4%** (and cut CPU expert latency by **-53.8%**), preserve **97% compression / 5/5 tool / 5/5 RAG / 0 runaway / 0 `<|end_message|>` leaks**, and distribute the entire improvement as a **universal 25.46 MB `.npz` delta patch** (`+0.0 MB` GGUF size overhead).
+<p align="center">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-Apache_2.0-blue.svg" alt="License: Apache 2.0"></a>
+  <img src="https://img.shields.io/badge/Base-Inkling--2--Mini%20(26.4B%20Looped%20MoE)-purple" alt="Base Model">
+  <img src="https://img.shields.io/badge/Tested-RTX%20500%20Ada%204GB%20%2B%20Intel%20NPU-green" alt="Hardware">
+  <img src="https://img.shields.io/badge/GGUF%20Size%20Delta-%2B0.0%20MB%20(25.46%20MB%20Patch)-orange" alt="Patch Size">
+</p>
 
 ![Real-PC Benchmark Chart](assets/benchmark_chart.png)
 
 ---
 
-## 日本語概要（プロジェクトの目的と技術ストーリー）
+<a id="english"></a>
+## English
 
-市販の Windows ノートPC（**VRAM 4GB / 32GB×1 シングルチャネル RAM / Intel Core Ultra 7 NPU**）で、ブラウザ等の普段使いアプリを開いたまま（空き RAM 10GB 以上を維持しつつ）**64K コンテキスト**で快適に動くローカル AI 基盤を構築・実測したプロジェクトです。
+### Overview
 
-### 課題発見から解決までのエンジニアリング・プロセス
+This project optimizes **Inkling 2 Mini (26.4B Looped MoE)** to run fast at **64K context** on a commercial Windows laptop (**4GB VRAM** + **32GB single-channel RAM** + **Intel Core Ultra 7 NPU**) while leaving >10 GB RAM free for everyday apps.
 
-1. **実機プロファイリングで真のボトルネックを特定**
-   - ThinkPad P14s Gen 5（RTX 500 Ada 4GB）上で `4gbVramStrata v0.2.0` を計測した結果、4GB VRAM に入るエキスパートは `382〜389 / 3,072` 枠。
-   - 素の `Inkling 2 Mini` は `3,070/3,072` ものエキスパートへ広く発火するため（Top-400 カバー率わずか **54.1%**）、VRAM ミス時の単チャネル RAM 読み出し（`CPU experts`）が生成遅延の **55〜67%** を占めていました。
-   - また、検証の過程で Windows WDDM 上の `4gbVramStrata v0.2.0` における `STRATA_FOURGBVRAM_BELL=1` 起因の出力破損バグを切り分け、`BELL=0` で完全解消することを確認しました。
-2. **SFT によるルーター集中化の失敗と原因特定（Phase 5）**
-   - 最初に通常の SFT Cross-Entropy ＋ キャッシュ集中化損失でルーターを学習したところ、集中度は大きく上がったものの、SFT による確率分布のズレが原因で **思考暴走・コンテキスト圧縮精度の低下（100% → 40%）・終了トークン `<|end_message|>` 漏れ** が発生しました。
-3. **純 KL 自己蒸留へのピボットでブレイクスルー（Phase 5.5）**
-   - SFT ラベル損失を完全に廃止し、凍結ベースモデル自身の Top-64 次トークン確率分布に対する **純粋な Forward KL ダイバージェンス最小化 ＋ Hot-408（Core L06..L17 Top-26 + Shell Top-8）集中化損失** のみで 24 層のルーター重み（全体の **0.027%**）を蒸留。
-   - 結果：**「冗長な Cold Expert だけを VRAM 内の Hot Expert へ寄せ、専門性が必要なトークンでは KL 項が元の出力分布を厳格に保護する」** 挙動が実現し、**25問高難度評価で 暴走 0 / 空回答 0 / `<|end_message|>` 漏れ 0 / 圧縮 97%** を維持したまま、実機 39.3K 長文で **+25.4% 高速化** を達成しました。
-4. **53GB BF16 マージ不要の「25.46 MB 汎用差分パッチ」設計**
-   - PyTorch 重みと GGUF テンソルのコサイン類似度が `cos = 0.9955〜1.0000`（RoPE 置換なし）であることを検証し、24 層の F32 ルーター差分だけを抽出した **25.46 MB の `.npz` パッチ** を任意の `inkling2` / `inkling2_loop` GGUF へローカルで直接焼き込める [src/apply_surgical_patch.py](src/apply_surgical_patch.py) を実装しました（他テンソルは **bit-exact に完全温存**）。
+Instead of fine-tuning experts or re-quantizing the whole model, we apply **Pure Forward KL Self-Distillation** to **only the 24 MoE router matrices (`0.027%` of parameters)** so activations concentrate into the ~382–389 experts that actually fit inside 4GB VRAM under `4gbVramStrata`.
 
----
+### Key Results (ThinkPad P14s Gen 5 / RTX 500 Ada 4GB / `4gbVramStrata v0.2.0`)
 
-## System Architecture（iGPU / dGPU / CPU / Intel NPU 分業）
+- **+25.4% faster 39.3K long-context decode** (`14.2 → 17.8 tok/s`, lossless `tail-skip 0`) and **-53.8% CPU expert latency** (`41.1 → 19.0 ms/tok`).
+- **Up to 28.4 tok/s** with **92.7% VRAM expert hit rate** in turbo mode (`tail-skip 4`), passing all local coding & compression checks.
+- **Top-400 real-PC expert coverage:** `54.12% → 78.82%` (**+24.70 pt**) with **`+0.0 MB` GGUF size overhead** (`9.139 GB` unchanged).
+- **Quality preserved (25-task Hard + Compression suite):** Hard Tool **5/5**, Hard RAG **5/5**, Hard Coding **4/5**, Hard JP **4/5**, Compression **97%**, Runaway **0**, Empty **0**, `<|end_message|>` leaks **0**.
+- **Universal 25.46 MB Delta Patch:** Applies directly to official `UD-Q2_K_XL` or compatible `inkling2` GGUF derivatives locally in ~1–3 minutes — no 53 GB BF16 merge required.
+
+### Why Pure KL Self-Distillation? (Engineering Story)
+
+1. **Profiling the Real Bottleneck:** On 4GB VRAM + single-channel DDR5, `4gbVramStrata` caches ~382–389 / 3,072 routed experts in VRAM. Unmodified `Inkling 2 Mini` activates 3,070/3,072 experts (`Top-400 = 54.1%`), so CPU expert misses account for **55–67%** of decode time.
+2. **Windows WDDM Fix:** Isolated an output-corruption bug in `4gbVramStrata v0.2.0` on Windows WDDM to `STRATA_FOURGBVRAM_BELL=1`; setting **`STRATA_FOURGBVRAM_BELL=0`** resolves it completely.
+3. **Why SFT Failed (Phase 5 Ablation):** Training routers with standard SFT cross-entropy + cache penalty boosted VRAM hits, but shifted token calibration — causing thinking runaways, `<|end_message|>` stop-token leaks, and ContextCompression accuracy dropping from `100% → 40%`.
+4. **KL Self-Distillation Breakthrough (Phase 5.5):** Replacing SFT with exact Top-64 teacher logit distillation (`KL(p_frozen_base || p_student)`) + Hot-408 cache concentration (`Core L06..L17 top-26` + `Shell top-8`) lets redundant cold experts move into VRAM while strictly anchoring specialized coding, tool-calling, and stop-token probabilities to the base model.
+
+### System Architecture
 
 ```mermaid
 flowchart LR
@@ -51,14 +55,9 @@ flowchart LR
     end
 ```
 
----
+### Benchmarks
 
-## Benchmarks
-
-### 1. Real-PC Performance (`4gbVramStrata v0.2.0`, 64K Context, FP8 Hybrid KV, 6 CPU Threads)
-
-- **Hardware:** Lenovo ThinkPad P14s Gen 5 / Intel Core Ultra 7 155H / 32GB×1 DDR5-5600 / NVIDIA RTX 500 Ada Laptop GPU (4GB VRAM, TGP 35W) / Intel AI Boost NPU
-- Full raw report: [results/phase55_final_realpc_ab.md](results/phase55_final_realpc_ab.md)
+#### 1. Real-PC Speed & VRAM Hit Rate (`64K Context`, `FP8 Hybrid KV`, `6 CPU Threads`)
 
 | Workload | Baseline `UD-Q2_K_XL` (`ts=0`) | **KLRouter (`ts=0`, Lossless)** | **KLRouter (`ts=4`, Turbo)** |
 | :--- | :---: | :---: | :---: |
@@ -71,37 +70,35 @@ flowchart LR
 | **Hermes Context Compression** | `18.5 tok/s` (Hit `66.0%`) | **`22.8 tok/s` (+23.2%)** / Hit **`80.2%`** / PASS | **`27.0 tok/s`** / Hit **`93.1%`** / PASS |
 | **`<\|end_message\|>` Leaks** | `0` | **`0`** | **`0`** |
 
-### 2. Quality Verification (Colab `llama-server`, 25-Task Hard + Compression Suite)
+Full logs: [results/phase55_final_realpc_ab.md](results/phase55_final_realpc_ab.md)
 
-Full report: [results/phase55_kl_comparison.md](results/phase55_kl_comparison.md)
+#### 2. 25-Task Quality Gate (`llama-server`, Hard 20 + Hermes Compression 5)
 
-| Variant | Method | Patch Size | Top-389 Hit% | Hard Coding | Hard Tool | Hard RAG | Hard JP | Comp Fact% | Runaway / Empty | Leaks |
+| Variant | Method | Patch Size | Top-389 Hit% | Coding | Tool | RAG | JP | Comp Fact% | Runaway / Empty | Leaks |
 | :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
 | Baseline `UD-Q2_K_XL` | Pretrained | — | `35.74%` | 5/5 | 5/5 | 5/5 | 4/5 | 100% | 0 / 0 | 0 |
-| Phase 5B *(ablation)* | SFT + Cache | 550 MB | `57.84%` | 3/5 | 4/5 | 3/5 | 4/5 | 40% | 2 / 6 | Yes (local) |
-| **Phase 5.5A (`phase55a_kl_balanced`)** | **Pure KL + Cache** | **25.46 MB** | **`60.99%`** | **4/5** | **5/5** | **5/5** | **4/5** | **97%** | **0 / 0** | **0** |
+| Phase 5B *(ablation)* | SFT + Cache | 550 MB | `57.84%` | 3/5 | 4/5 | 3/5 | 4/5 | 40% | 2 / 6 | Yes |
+| **Phase 5.5A (`kl_balanced`)** | **Pure KL + Cache** | **25.46 MB** | **`60.99%`** | **4/5** | **5/5** | **5/5** | **4/5** | **97%** | **0 / 0** | **0** |
 
-### 3. Intel NPU Embedding Server (`intfloat/multilingual-e5-small`, Static `[1, 128]`)
+Full logs: [results/phase55_kl_comparison.md](results/phase55_kl_comparison.md)
 
-| Device | Latency (avg) | Throughput | RAM Delta | Top-1 Retrieval |
+#### 3. Intel NPU Embedding Server (`intfloat/multilingual-e5-small`, Static `[1, 128]`)
+
+| Device | Avg Latency | Throughput | RAM Delta | Top-1 Retrieval |
 | :--- | :---: | :---: | :---: | :---: |
 | CPU (Core Ultra 7 155H) | `43.52 ms` | `23.0 QPS` | `+582.9 MB` | `3/3` |
 | Intel iGPU (`GPU.0`) | `6.94 ms` | `144.1 QPS` | `+1228.4 MB` | `3/3` |
 | **Intel NPU (`Intel AI Boost`)** | **`8.60 ms` (5× vs CPU)** | **`116.3 QPS`** | **`+513.3 MB` (-715 MB vs iGPU)** | **`3/3` (`cos=0.999999`)** |
 
----
+### Quickstart
 
-## Universal 25 MB Surgical Delta Patch
-
-Download `phase55a_kl_balanced_delta.npz` (`25.46 MB`) or the pre-patched official GGUF from Hugging Face:
-- **Hugging Face Model & Patch:** `https://huggingface.co/IsseiMatsuzoe/Inkling-2-Mini-KLRouter-4GB` *(see [MODEL_CARD_HF.md](MODEL_CARD_HF.md))*
+#### 1. Apply the 25.46 MB Universal Router Patch Locally
 
 ```bash
-# Install latest gguf-py (required for Q2_0 type 42 support)
 pip install numpy
 pip install --no-deps "git+https://github.com/ggml-org/llama.cpp.git#subdirectory=gguf-py"
 
-# Apply to official Inkling-2-Mini UD-Q2_K_XL (+0.0 MB size overhead)
+# Official Inkling-2-Mini UD-Q2_K_XL (recommended scale: 1.0)
 python src/apply_surgical_patch.py \
   --base path/to/Inkling-2-Mini-UD-Q2_K_XL.gguf \
   --patch path/to/phase55a_kl_balanced_delta.npz \
@@ -109,22 +106,65 @@ python src/apply_surgical_patch.py \
   --router-scale 1.0 --lora-scale 0.0
 ```
 
-> **Cross-derivative compatibility:** Because community abliterated/Heretic derivatives preserve the 24 MoE router matrices bit-exact (`max_abs_diff = 0.0`), the same 25.46 MB patch can also be applied to compatible `inkling2` GGUF derivatives (recommended `--router-scale 0.75` to account for abliterated residual stream shifts).
+> **Note for derivatives:** Compatible `inkling2` GGUF derivatives share bit-exact router weights (`max_abs_diff = 0.0`), so the same 25.46 MB patch works with `--router-scale 0.75`.
 
----
+#### 2. Launch the Interactive TUI (Windows)
 
-## Interactive Control TUI (Arrow Keys + Space + Enter)
-
-Copy `config.example.json` to `config.json`, set your local `strata_root` and `models_root`, and launch:
+Copy `config.example.json` to `config.json`, fill in your local `strata_root` / `models_root`, and run:
 
 ```powershell
 .\inkling-tui.bat
 ```
 
-- **`↑` / `↓`**: Navigate models, options, and actions
-- **`Space`**: Select model / Toggle Turbo (`tail-skip 0 ↔ 4`) / Toggle Intel NPU Server (`:18082`)
-- **`Enter`**: Instant load / hot-switch selected GGUF model (auto-scans `models_root`)
-- **`q`**: Close TUI while keeping servers running in background / **`Shift+Q`**: Stop all servers & free VRAM/RAM
+- **`↑` / `↓`**: Move cursor &nbsp;|&nbsp; **`Space`**: Select / toggle &nbsp;|&nbsp; **`Enter`**: Instant load / hot-switch model &nbsp;|&nbsp; **`q`**: Exit TUI (keep servers alive) &nbsp;|&nbsp; **`Shift+Q`**: Stop all & exit.
+
+---
+
+<a id="日本語"></a>
+## 日本語
+
+### 概要
+
+市販の Windows ノートPC（**VRAM 4GB / RAM 32GB×1 シングルチャネル / Intel Core Ultra 7 NPU**）上で、普段使いのアプリを開いたまま（空き RAM 10GB 以上を維持しつつ）**26.4B Looped MoE（Inkling 2 Mini）を 64K コンテキストで高速・無劣化に動かす**ための最適化プロジェクトです。
+
+モデル全体の再学習や再量子化は行わず、**24 層の MoE ルーター重み（全パラメータのわずか `0.027%`）のみ**を **純粋な KL 自己蒸留＋キャッシュ集中化損失** で最適化しました。
+
+### 主な成果（ThinkPad P14s Gen 5 / RTX 500 Ada 4GB 実測）
+
+- **39.3K 長文デコードが +25.4% 高速化**（`14.2 → 17.8 tok/s`、`tail-skip 0` 完全無劣化）、ボトルネックだった **CPU エキスパート遅延を -53.8% 削減**（`41.1 → 19.0 ms/tok`）。
+- **ターボモード（`tail-skip 4`）で最大 28.4 tok/s・VRAM ヒット率 92.7%**（ローカル品質テスト全通過）。
+- **実機 Top-400 エキスパート集中度:** `54.12% → 78.82%`（**+24.70 pt**）、GGUF ファイルサイズ増 **+0.0 MB**（`9.139 GB` のまま）。
+- **25問高難度＋圧縮評価で品質を維持:** Hard Tool **5/5** / Hard RAG **5/5** / Hard Coding **4/5** / Hard JP **4/5** / 圧縮事実保持 **97%** / 思考暴走 **0** / 空回答 **0** / `<|end_message|>` 漏れ **0**。
+- **汎用 25.46 MB 差分パッチ:** 53GB の BF16 マージ不要で、公式 `UD-Q2_K_XL` や互換派生 GGUF へローカル PC 上で直接適用可能（他テンソルは bit-exact に完全温存）。
+
+### 工夫したポイント（課題発見 → 失敗分析 → 解決）
+
+1. **実機プロファイリングによるボトルネック特定:**
+   - 4GB VRAM に収まるエキスパートは `382〜389 / 3,072` 枠なのに対し、素のモデルは `3,070/3,072` へ広く分散（Top-400 わずか `54.1%`）。単チャネル RAM からの CPU 計算が生成時間の **55〜67%** を占めていました。
+   - 副産物として、`4gbVramStrata v0.2.0` の Windows WDDM 環境で発生する出力破損の原因が `STRATA_FOURGBVRAM_BELL=1` であることを切り分け、`BELL=0` で完全解消しました。
+2. **SFT 学習の失敗原因を突き止め、純 KL 自己蒸留へピボット:**
+   - 最初に SFT（Cross-Entropy）＋キャッシュ損失で学習した Phase 5 では、SFT 由来の確率分布シフトにより **圧縮精度が `100% → 40%` に低下し、終了トークン `<|end_message|>` 漏れや思考暴走** が発生しました。
+   - Phase 5.5 では SFT ラベル損失を全廃し、**凍結ベースモデルの Top-64 確率分布との KL ダイバージェンス最小化 ＋ Hot-408 集中化損失** のみに変更。結果、「代替可能な Cold Expert だけを VRAM 内へ寄せつつ、専門性や終了判定が必要なトークンは元モデルの分布を厳格に維持する」挙動が実現し、**圧縮 97%・暴走 0・漏れ 0** と大幅な高速化を両立しました。
+3. **Intel NPU 記憶サーバ＋専用 TUI による実運用パッケージ化:**
+   - 埋め込み検索（`multilingual-e5-small`）を **Intel NPU（平均 8.60 ms / CPU の 5倍速 / VRAM 消費 0 MB）** に分離し、矢印キー＋`Space`＋`Enter` だけでモデルの起動・停止・ホット切替ができる軽量 TUI（[src/inkling_tui.py](src/inkling_tui.py)）を同梱しています。
+
+### 使い方（クイックスタート）
+
+1. **25.46 MB 差分パッチの適用（Hugging Face からパッチ取得後）**
+   ```powershell
+   pip install numpy
+   pip install --no-deps "git+https://github.com/ggml-org/llama.cpp.git#subdirectory=gguf-py"
+
+   python src/apply_surgical_patch.py `
+     --base path\to\Inkling-2-Mini-UD-Q2_K_XL.gguf `
+     --patch path\to\phase55a_kl_balanced_delta.npz `
+     --out path\to\Inkling-2-Mini-UD-Q2_K_XL-KLRouter.gguf `
+     --router-scale 1.0 --lora-scale 0.0
+   ```
+   ※ 互換性のある派生 GGUF（24層ルーター一致モデル）へ適用する場合は `--router-scale 0.75` を推奨します。
+2. **TUI コントローラの起動（Windows）**
+   - `config.example.json` を `config.json` にコピーして `strata_root` と `models_root` を設定し、`.\inkling-tui.bat` を実行してください。
+   - OpenAI 互換 API は `http://127.0.0.1:18080/v1`、Intel NPU 記憶DB / Embedding API は `http://127.0.0.1:18082/v1` で立ち上がります。
 
 ---
 
