@@ -6,6 +6,7 @@
 
 <p align="center">
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-Apache_2.0-blue.svg" alt="License: Apache 2.0"></a>
+  <a href="https://huggingface.co/Issei-s2k/Inkling-2-Mini-KLRouter-4GB"><img src="https://img.shields.io/badge/%F0%9F%A4%97%20Hugging%20Face-Model%20%26%2025MB%20Patch-yellow" alt="Hugging Face"></a>
   <img src="https://img.shields.io/badge/Base-Inkling--2--Mini%20(26.4B%20Looped%20MoE)-purple" alt="Base Model">
   <img src="https://img.shields.io/badge/Tested-RTX%20500%20Ada%204GB%20%2B%20Intel%20NPU-green" alt="Hardware">
   <img src="https://img.shields.io/badge/GGUF%20Size%20Delta-%2B0.0%20MB%20(25.46%20MB%20Patch)-orange" alt="Patch Size">
@@ -92,7 +93,9 @@ Full logs: [results/phase55_kl_comparison.md](results/phase55_kl_comparison.md)
 
 ### Quickstart
 
-#### 1. Apply the 25.46 MB Universal Router Patch Locally
+#### 1. Download Ready-to-Run GGUF or Apply the 25.46 MB Universal Router Patch
+
+Download `Inkling-2-Mini-UD-Q2_K_XL-KLRouter.gguf` (`9.14 GB`) or `phase55a_kl_balanced_delta.npz` (`25.46 MB`) from **[Issei-s2k/Inkling-2-Mini-KLRouter-4GB](https://huggingface.co/Issei-s2k/Inkling-2-Mini-KLRouter-4GB)**.
 
 ```bash
 pip install numpy
@@ -150,7 +153,8 @@ Copy `config.example.json` to `config.json`, fill in your local `strata_root` / 
 
 ### 使い方（クイックスタート）
 
-1. **25.46 MB 差分パッチの適用（Hugging Face からパッチ取得後）**
+1. **最適化済み GGUF の取得、または 25.46 MB 差分パッチの適用**
+   - モデル本体（`9.14 GB`）および汎用パッチ（`25.46 MB`）は **[Hugging Face: Issei-s2k/Inkling-2-Mini-KLRouter-4GB](https://huggingface.co/Issei-s2k/Inkling-2-Mini-KLRouter-4GB)** から取得できます。
    ```powershell
    pip install numpy
    pip install --no-deps "git+https://github.com/ggml-org/llama.cpp.git#subdirectory=gguf-py"
