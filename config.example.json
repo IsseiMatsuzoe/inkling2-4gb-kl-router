@@ -1,0 +1,10 @@
+{
+  "strata_root": "C:/path/to/4gbVramStrata-v0.2.0-windows-x64",
+  "ov_python": "C:/path/to/.venv_ov/Scripts/python.exe",
+  "models_root": "D:/ai_models",
+  "default_tokenizer_dir": "D:/ai_models/strata_data/packs/inkling-ud-q2_k_xl/tokenizer",
+  "npu_model_dir": "D:/ai_models/npu_models/multilingual-e5-small",
+  "npu_cache_dir": "D:/ai_models/npu_models/ov_cache",
+  "strata_port": 18080,
+  "npu_port": 18082
+}

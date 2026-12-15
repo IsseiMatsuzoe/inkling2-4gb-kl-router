@@ -1,0 +1,5 @@
+# Core dependencies for local GGUF surgical patching & TUI
+numpy>=1.26.0
+psutil>=6.0.0
+# Note: Inkling 2 Mini UD-Q2_K_XL uses Q2_0 (type 42), so install latest gguf-py from llama.cpp:
+# pip install --no-deps "git+https://github.com/ggml-org/llama.cpp.git#subdirectory=gguf-py"

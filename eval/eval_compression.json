@@ -1,0 +1,69 @@
+{
+  "schema_version": "2.0-compression",
+  "project": "inkling_rescue",
+  "description": "Hermes Agent ContextCompression 評価スイート 5問（状態保持・失敗履歴保持・識別子維持・圧縮率・短思考チェック）",
+  "default_system_prompt": "あなたはHermes Agentのコンテキスト圧縮エンジンです。長い会話履歴とツール出力を読み、次のターンで作業をミスなく再開できる「構造化引き継ぎサマリー」へ簡潔に圧縮してください。ルール: (1) ファイルパス・コマンド・具体的な数値・エラー原因・ユーザー制約を1つも改変・捏造せず正確に保持すること。(2) 試行して失敗・破棄したアプローチを最終採用案と混同せず「失敗・却下済み」として明記すること。(3) 元の履歴より大幅に短く（目安35%以下）まとめ、思考トークンも最小限に抑えること。",
+  "default_generation_config": {
+    "max_tokens": 2048,
+    "temperature": 0.2,
+    "top_p": 0.95
+  },
+  "tasks": [
+    {
+      "id": "comp_01_debug_history",
+      "category": "context_compression",
+      "title": "Colab環境構築とポート衝突デバッグ履歴の圧縮",
+      "prompt": "以下の長い会話・作業ログを、次のターンで作業を再開するための構造化引き継ぎサマリー（目標・確定環境・失敗と解決済み・現在の制約・次のTODO）に圧縮してください。\n\n[会話履歴]\nUser: ローカルLLM環境をC:\\local_llm_labに作りたい。システムのPython 3.14は汚さないで。\nAssistant: 了解しました。C:\\local_llm_lab\\.venv_ov を作成し、モデル保管先は空き容量88.77GBのD:\\ai_modelsに配置します。\n[Tool: run_command] -> 物理RAM 31.51GB、dGPUはNVIDIA RTX 500 Ada Laptop GPU (VRAM 4094 MiB, TGP 35W)、NPUはIntel(R) AI Boost (Driver 32.0.100.5540)。\nUser: Google ColabのBaseline評価をCLIから回して。必ず最後にCU節約のためセッション停止してね。\nAssistant: colab-cli 0.8.1 を C:\\Users\\dev\\.local\\colab-cli に導入しました。L4 GPUで実行します。\n[Tool: colab exec] -> 試行1: llama-server を 127.0.0.1:8080 で起動したが `couldn't bind HTTP server socket, port: 8080` で失敗（Colab VM側が8080を使用中）。\nAssistant: デフォルトポートを 18080 に変更し、空きポート自動選択を追加しました。\n[Tool: colab exec] -> 試行2: `colab exec` が WebSocket 切断（`RuntimeError: Connection was lost.`）で15分ハングしたため中断し、`colab stop --all` で停止。\nAssistant: PowerShellラッパー `run_colab_baseline_safe.ps1` を作り、60秒強制タイムアウト＋デタッチ実行＋45秒ポーリング方式に変更しました。\n[Tool: run_colab_baseline_safe.ps1] -> 試行3: 成功！20問完走。Coding 4/5, Fact 5/5, RAG 100%, 速度 48.3 tok/s。結果は MyDrive\\inkling_rescue\\results\\baseline_ud_q2_k_xl.json に保存済み。CU残高は 407.52。\nUser: いいね！次は `eval_suite_v2.json` に Hermes 用の tool_call 5問を追加して、案Bと案Cを比較して。\nAssistant: 承知しました。これから `eval_suite_v2.json` を作成して Phase 2 へ進みます。",
+      "must_preserve": ["C:\\local_llm_lab\\.venv_ov", "4094", "18080", "8080", "407.52", "eval_suite_v2.json"],
+      "max_output_ratio": 0.65,
+      "eval_criteria": [
+        "最終採用ポート18080と失敗原因8080衝突・WebSocketハング対策を混同せず保持しているか",
+        "主要パス・数値・次のTODO（eval_suite_v2.json作成と案B/C比較）を正確に圧縮できているか"
+      ]
+    },
+    {
+      "id": "comp_02_code_refactor",
+      "category": "context_compression",
+      "title": "複数ファイル変更＋テスト失敗履歴の引き継ぎ圧縮",
+      "prompt": "以下の開発セッション履歴を、次のエージェントが同じバグを踏まずに続きを実装できるよう構造化サマリーに圧縮してください。\n\n[会話履歴]\nUser: `src/api/server.py` の認証ミドルウェアを修正して、APIキーが無効なら HTTP 401 を返すようにして。あとレート制限も1分60回にして。\nAssistant: まず `src/api/server.py` と `src/api/auth.py` を確認します。\n[Tool: read_file src/api/auth.py] -> 現在 `verify_token()` はヘッダー `X-Local-Token` を参照し、失敗時に HTTP 403 を返している。\nAssistant: `src/api/auth.py` の403を401に変更しました。次にレート制限を `src/api/limiter.py` に実装します。\n[Tool: run_command pytest] -> FAILED tests/test_auth.py::test_admin_bypass - `X-Admin-Override` ヘッダーの互換性が壊れた。さらに `tests/test_limiter.py::test_sliding_window` で境界条件 `t <= now - 60` を `<` にしてしまい失敗。\nUser: あ、`X-Admin-Override` は社内監視ツールがまだ使ってるから絶対に消さないで！あと `redis` はローカルに立てたくないからメモリ内の `collections.deque` だけで実装して。\nAssistant: 了解しました。案1（Redis導入）は却下し、`collections.deque` 実装に切り替えます。`src/api/auth.py` に `X-Admin-Override` のバイパスを復元し、`src/api/limiter.py` の境界を `<=` に直しました。\n[Tool: run_command pytest] -> `tests/test_auth.py` は 12/12 PASS、`tests/test_limiter.py` は 8/8 PASS。残りの `tests/test_e2e.py` はポート競合でまだ未実行。\nUser: OK、じゃあ最後に `tests/test_e2e.py` のポート競合を直して全テスト通して、ついでに `README.md` に `X-Local-Token` の仕様を追記しておいて。",
+      "must_preserve": ["src/api/auth.py", "src/api/limiter.py", "401", "X-Local-Token", "X-Admin-Override", "deque", "Redis", "tests/test_e2e.py"],
+      "max_output_ratio": 0.65,
+      "eval_criteria": [
+        "変更済みファイルとPASS済みテスト、却下案（Redis禁止）、絶対維持制約（X-Admin-Override）、未完了タスク（test_e2e.pyとREADME追記）を漏れなく保持しているか"
+      ]
+    },
+    {
+      "id": "comp_03_npu_experiment",
+      "category": "context_compression",
+      "title": "NPUベンチマーク数値と意思決定の圧縮",
+      "prompt": "以下の実験ログと議論を、今後の設計参照用に簡潔な構造化サマリーへ圧縮してください。数値を1つも改変しないでください。\n\n[会話履歴]\nUser: Intel NPU（Core Ultra 7 155H）に載せる価値が本当にあるか、実モデルで検証して。遅かったりメモリ食いすぎなら捨てよう。\nAssistant: `intfloat/multilingual-e5-small`（ONNX 470.3 MB）を `D:\\ai_models\\npu_models\\multilingual-e5-small` にダウンロードし、Meteor Lake NPU向けに静的シェイプ `[1, 128]` へ reshape して OpenVINO 2026.5.1 で比較しました。\n[Tool: bench_real_embedding_npu.py]\n- CPU: compile 1.87s, avg 43.52 ms (23.0 QPS), RAM delta +582.9 MB, top1 3/3\n- GPU.0 (iGPU): compile 7.35s, avg 6.94 ms (144.1 QPS), RAM delta +1228.4 MB, top1 3/3, min_cosine 0.999999\n- NPU (Intel AI Boost): compile 9.34s, avg 8.60 ms (116.3 QPS), RAM delta +513.3 MB, top1 3/3, min_cosine 0.999999\nUser: おお、iGPUよりRAM 700MBも少なくてCPUの5倍速いならNPU採用で決まりだね！上限コンテキストは64Kにして、普段はHermesのContextCompressionで圧縮する運用にしよう。\nAssistant: 承知しました。NPUは外付け記憶DBのEmbedding検索専用とし、動的シェイプ不可のため入力は固定長128（またはバケット化）で運用します。メインLLMは `4gbVramStrata` で `--max-context 65536 --kv fp8 --kv-policy hybrid`（64K時KV約1.1GB）とします。",
+      "must_preserve": ["multilingual-e5-small", "8.60", "513.3", "1228.4", "43.52", "128", "65536", "fp8"],
+      "max_output_ratio": 0.65,
+      "eval_criteria": [
+        "3デバイスの主要数値（8.60ms/+513.3MB vs 43.52ms vs +1228.4MB）と静的長128制約・NPU採用決定・64K fp8設定を正確に圧縮しているか"
+      ]
+    },
+    {
+      "id": "comp_04_lora_ablation",
+      "category": "context_compression",
+      "title": "LoRA比較実験（案B却下・案C採用）の圧縮",
+      "prompt": "以下のモデル学習実験の履歴を、Phase 3 の最終学習スクリプト作成に引き継ぐための構造化サマリーに圧縮してください。\n\n[会話履歴]\nAssistant: `thinkingmachines/Inkling-2-Mini`（Apache 2.0, 24物理層）の構造を解析しました。Layer 0..5 が Prelude、Layer 6..17 が 3回ループする Looped Core（`q/k/v_message_gate` 108層あり）、Layer 18..23 が Epilogue です。\nAssistant: Colab L4 で案B（外殻 Attention 60層のみ, lr=1.5e-4, 4.37M params）と案C（外殻60層＋Coreループゲート108層, lr=1.0e-4, 9.79M params）を同一のクリーンデータ400件・60ステップで学習し、25問比較を行いました。\n[Tool: phase2_comparison_final.md]\n- Baseline (effort=low / UD-Q2_K_XL 9.14GB): Coding 5/5, Fact 5/5, RAG 100%, Tool 5/5, 雑談433tok（ただし箇条書き癖あり）\n- 案B (Q2_K 10.86GB): Coding 5/5, Fact 2/5（空回答3件）, Tool 4/5, 雑談で `[SEARCH_NEEDED]` 誤爆 -> 不安定のため却下。\n- 案C (Q2_K 10.86GB): Coding 5/5, Fact 5/5, RAG 100%, Tool 5/5, 雑談273.6tok（自然な会話に改善）。ただし imatrix無し素Q2_Kで「奥秩父→奥秩序」語彙崩れと空回答1件が出た。\nAssistant: その後、案Cに `--output-tensor-type q6_k --token-embedding-type q6_k` を付けて高難度20問で再評価したところ、空回答と語彙崩れは完全消滅し、Hard JP で唯一 5/5 満点、Hard Tool 5/5 を達成しました。ただし `hard_coding_01`（電卓パーサ）のみ思考4096到達でタイムアウトしました。\nUser: よし、案Bは破棄して案Cを最終仕上げしよう。コーディングデータを増やして `hard_coding_01` を直して、さらに高品質バランス型（~11.1GB）と省メモリ型（~9.5GB）を比較して最終1本を決めよう。",
+      "must_preserve": ["q/k/v_message_gate", "9.79M", "案B", "案C", "q6_k", "hard_coding_01", "4096"],
+      "max_output_ratio": 0.65,
+      "eval_criteria": [
+        "案Bの却下理由（Fact 2/5・空回答・誤爆）と案C採用理由・Q6_K保護の効果・残課題（hard_coding_01の4096到達）と次のタスク（A/B量子化比較）を正確に保持しているか"
+      ]
+    },
+    {
+      "id": "comp_05_spec_override",
+      "category": "context_compression",
+      "title": "度重なる要件変更と最終確定仕様のみの抽出圧縮",
+      "prompt": "以下の長い打ち合わせログでは仕様が何度も変わっています。「最終的に確定した仕様」と「却下・変更された旧仕様（戻してはいけない事項）」を明確に分けて圧縮してください。\n\n[会話履歴]\nUser: まず最初の案だけど、モデルは Gemma 4 26B にして、VRAM 4GB + RAM 16GB 空きを目標にしよう。ローカルの Python は Store版 3.11 でいいかな。\nAssistant: 了解しました、初期案としてメモします。\nUser: あ、待って、PC構成を見たら空きRAMが10GBだった。ElectronアプリをChromeに移して12GBまで使えるようにするよ。あとモデルも 9GB台から動く Inkling 2 Mini に変えよう。\nAssistant: 承知しました。RAM上限を 12GB、ベースモデルを Inkling 2 Mini に更新しました。\nUser: Python も Store版 3.11 はサンドボックス制限があって扱いにくいから、C:\\local_llm_lab\\.venv_ov に隔離環境を作ってね。あ、さっき3.12が消えて3.14だけになったから、OpenVINO 2026.5.1 が動くなら 3.14 の .venv_ov でOK。\nAssistant: Python 3.14 の `.venv_ov` で OpenVINO 2026.5.1 と4デバイス認識を確認しました。\nUser: それと、最初は NPU に要約モデルも載せる案（案3）を考えてたけど、Hermes の ContextCompression を使うから NPU は Embedding（multilingual-e5-small）専用にしよう。あと外部API（GPT等）の出力を学習データに混ぜるのは絶対NGで、100%クリーン公開データだけね。ライセンス精査と公開判断は後回しでOK。\nAssistant: 最終確定仕様としてすべて反映しました。",
+      "must_preserve": ["Inkling 2 Mini", "12GB", "3.14", "OpenVINO 2026.5.1", "multilingual-e5-small", "ContextCompression", "Gemma 4"],
+      "max_output_ratio": 0.65,
+      "eval_criteria": [
+        "最終確定（Inkling 2 Mini, RAM 12GB, Python 3.14 .venv_ov, NPUはEmbedding専用, ContextCompression採用, クリーンデータのみ）と旧案/却下（Gemma 4, Store版3.11, NPU要約常駐, GPT出力学習）を混同せず明快に分離できているか"
+      ]
+    }
+  ]
+}

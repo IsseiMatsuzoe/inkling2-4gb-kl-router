@@ -1,0 +1,24 @@
+# Local machine config & runtime state
+config.json
+runtime/
+*.log
+*.db
+*.sqlite
+
+# Large model weights & binary patches (hosted on Hugging Face)
+*.gguf
+*.npz
+*.safetensors
+*.bin
+*.onnx
+*.xml
+*.tar.gz
+
+# Python environments & caches
+__pycache__/
+*.py[cod]
+.venv*/
+.pytest_cache/
+.env
+.DS_Store
+Thumbs.db
